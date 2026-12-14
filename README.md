@@ -20,25 +20,12 @@ C99 ABI library, WebAssembly module, and standalone CLI written in stable Rust
 - **Cross-Platform Pure Computation:** No OS windowing, GUI, or system graphics
   library dependencies.
 
-## Workspace Layout
-
-Crates are built incrementally according to `PLAN.md`:
-
-- `crates/ffpix-core` - Core types, checked geometry, pixel layouts, `Budget`,
-  tile buffers, streaming I/O traits, and deterministic error codes.
-
 ## Building and Testing
 
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
-
-## Documentation
-
-- `IDEA.md` - Master engineering specification and subsystem architecture.
-- `PLAN.md` - Granular 240-commit implementation plan and verification gates.
-
 ## License
 
 Licensed under the Apache License, Version 2.0. See `LICENSE` for details.
