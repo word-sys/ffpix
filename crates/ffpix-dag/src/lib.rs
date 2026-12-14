@@ -7,6 +7,7 @@ pub mod eval;
 pub mod graph;
 pub mod op;
 pub mod pool;
+pub mod scheduler;
 pub mod strip_cache;
 pub mod validate;
 
@@ -17,6 +18,11 @@ pub use op::{
     AccessPattern, ErasedPullOp, ErasedState, EvalContext, NodeId, NoopPuller, OpKind, PullOp,
     PullOpAdapter, PullRequest, UpstreamPuller, erase_op,
 };
-pub use pool::{CancelToken, DEFAULT_QUEUE_MULTIPLIER, WorkerPool};
+pub use pool::{BatchHandle, CancelToken, DEFAULT_QUEUE_MULTIPLIER, WorkerPool};
+pub use scheduler::{
+    DEFAULT_STRIP_HEIGHT, DEFAULT_TILE_HEIGHT, DEFAULT_TILE_WIDTH, OrderedSinkCoordinator,
+    ReorderStats, ScheduleConfig, ScheduleMode, SchedulePlan, ScheduleStats, ScheduledTile,
+    TileScheduler,
+};
 pub use strip_cache::{SharedStripCache, StripCache, StripCacheStats};
 pub use validate::{ValidationReport, detect_cycles, validate_graph, validate_subgraph};

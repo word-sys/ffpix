@@ -271,16 +271,57 @@ impl WorkerPool {
         Work: Fn(&mut S, usize, I) -> FfpResult<()> + Send + Sync + 'static,
         Finish: Fn(S) -> FfpResult<()> + Send + Sync + 'static,
     {
+        self.start_batch_with_state(items, init_worker, work, finish_worker)?
+            .join()
+    }
+
+    /// Starts executing `items` across the worker pool and returns a [`BatchHandle`]
+    /// so the caller thread can concurrently drain ordered outputs before joining.
+    pub fn start_batch_with_state<I, S, Init, Work, Finish>(
+        &self,
+        items: Vec<I>,
+        init_worker: Init,
+        work: Work,
+        finish_worker: Finish,
+    ) -> FfpResult<BatchHandle>
+    where
+        I: Send + 'static,
+        S: Send + 'static,
+        Init: Fn(usize) -> FfpResult<S> + Send + Sync + 'static,
+        Work: Fn(&mut S, usize, I) -> FfpResult<()> + Send + Sync + 'static,
+        Finish: Fn(S) -> FfpResult<()> + Send + Sync + 'static,
+    {
+        let cancel = CancelToken::new();
         if items.is_empty() {
-            return Ok(());
+            return Ok(BatchHandle {
+                cancel,
+                first_err: Arc::new(Mutex::new(None)),
+                remaining: Arc::new((Mutex::new(0), Condvar::new())),
+                inline_res: Some(Ok(())),
+                joined: false,
+            });
         }
 
         if self.threads == 1 || items.len() == 1 {
-            return run_inline(items, init_worker, work, finish_worker);
+            let res = run_inline(items, init_worker, work, finish_worker);
+            return Ok(BatchHandle {
+                cancel,
+                first_err: Arc::new(Mutex::new(None)),
+                remaining: Arc::new((Mutex::new(0), Condvar::new())),
+                inline_res: Some(res),
+                joined: false,
+            });
         }
 
         let Some(shared) = &self.shared else {
-            return run_inline(items, init_worker, work, finish_worker);
+            let res = run_inline(items, init_worker, work, finish_worker);
+            return Ok(BatchHandle {
+                cancel,
+                first_err: Arc::new(Mutex::new(None)),
+                remaining: Arc::new((Mutex::new(0), Condvar::new())),
+                inline_res: Some(res),
+                joined: false,
+            });
         };
 
         let active_workers = self.threads.min(items.len());
@@ -295,7 +336,6 @@ impl WorkerPool {
             }
         }
 
-        let cancel = CancelToken::new();
         let first_err: Arc<Mutex<Option<FfpError>>> = Arc::new(Mutex::new(None));
         let remaining = Arc::new((Mutex::new(active_workers), Condvar::new()));
         let queues = Arc::new(queues);
@@ -353,14 +393,13 @@ impl WorkerPool {
             }
         }
 
-        wait_batch(&remaining);
-
-        if let Ok(mut slot) = first_err.lock()
-            && let Some(err) = slot.take()
-        {
-            return Err(err);
-        }
-        Ok(())
+        Ok(BatchHandle {
+            cancel,
+            first_err,
+            remaining,
+            inline_res: None,
+            joined: false,
+        })
     }
 
     pub fn shutdown(&mut self) {
@@ -369,6 +408,50 @@ impl WorkerPool {
         }
         for handle in self.handles.drain(..) {
             let _ = handle.join();
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct BatchHandle {
+    cancel: CancelToken,
+    first_err: Arc<Mutex<Option<FfpError>>>,
+    remaining: Arc<(Mutex<usize>, Condvar)>,
+    inline_res: Option<FfpResult<()>>,
+    joined: bool,
+}
+
+impl BatchHandle {
+    #[must_use]
+    pub const fn cancel_token(&self) -> &CancelToken {
+        &self.cancel
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+
+    pub fn join(mut self) -> FfpResult<()> {
+        self.joined = true;
+        if let Some(res) = self.inline_res.take() {
+            return res;
+        }
+        wait_batch(&self.remaining);
+        if let Ok(mut slot) = self.first_err.lock()
+            && let Some(err) = slot.take()
+        {
+            return Err(err);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for BatchHandle {
+    fn drop(&mut self) {
+        if !self.joined {
+            self.cancel.cancel();
+            wait_batch(&self.remaining);
+            self.joined = true;
         }
     }
 }
